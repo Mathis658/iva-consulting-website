@@ -536,17 +536,18 @@ const Boeken = () => {
                     disabled={!formData.naam || !formData.email || !formData.telefoon}
                     className="px-6 py-3 bg-blue-900 text-white rounded-lg font-semibold hover:bg-blue-800 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Controleer Boeking
+                    Naar Betaling
                   </button>
                 </div>
               </div>
             )}
 
-            {/* Step 4: Confirmation */}
+            {/* Step 4: Payment Selection */}
             {step === 4 && (
               <div className="bg-white rounded-2xl p-8 shadow-lg">
-                <h2 className="text-3xl font-bold text-gray-900 mb-8">Bevestig Uw Boeking</h2>
+                <h2 className="text-3xl font-bold text-gray-900 mb-8">Kies Uw Betaalmethode</h2>
                 
+                {/* Booking Summary */}
                 <div className="bg-gray-50 rounded-xl p-6 mb-8">
                   <h3 className="text-xl font-bold text-gray-900 mb-4">Boeking Samenvatting</h3>
                   
@@ -601,6 +602,54 @@ const Boeken = () => {
                   </div>
                 </div>
 
+                {/* Payment Methods */}
+                <div className="mb-8">
+                  <h3 className="text-xl font-bold text-gray-900 mb-4">Selecteer Betaalmethode</h3>
+                  <p className="text-gray-600 mb-6">Alle betaalmethoden worden veilig verwerkt door Mollie</p>
+                  
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {paymentMethods.length > 0 ? (
+                      paymentMethods.map((method) => (
+                        <label
+                          key={method.id}
+                          className={`flex items-center p-4 border-2 rounded-xl cursor-pointer transition-all ${
+                            selectedPaymentMethod === method.id
+                              ? 'border-blue-900 bg-blue-50'
+                              : 'border-gray-200 hover:border-blue-300'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="payment_method"
+                            value={method.id}
+                            checked={selectedPaymentMethod === method.id}
+                            onChange={(e) => setSelectedPaymentMethod(e.target.value)}
+                            className="mr-4"
+                          />
+                          <div className="flex-1">
+                            <div className="font-semibold text-gray-900">{method.description}</div>
+                            {method.id === 'bancontact' && (
+                              <div className="text-sm text-gray-600">Meest populair in België</div>
+                            )}
+                            {method.id === 'creditcard' && (
+                              <div className="text-sm text-gray-600">Visa, Mastercard</div>
+                            )}
+                          </div>
+                          <CreditCard size={24} className="text-blue-900" />
+                        </label>
+                      ))
+                    ) : (
+                      <div className="col-span-2 p-6 bg-yellow-50 border border-yellow-200 rounded-xl">
+                        <p className="text-yellow-800">
+                          ⚠️ Betaalmethoden worden geladen of Mollie is niet geconfigureerd.
+                          Standaard methoden zijn beschikbaar.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Contact Info Summary */}
                 <div className="bg-blue-50 rounded-xl p-6 mb-8">
                   <h3 className="text-xl font-bold text-gray-900 mb-4">Uw Gegevens</h3>
                   <div className="space-y-2">
@@ -608,28 +657,47 @@ const Boeken = () => {
                     {formData.bedrijf && <p><span className="font-medium">Bedrijf:</span> {formData.bedrijf}</p>}
                     <p><span className="font-medium">E-mail:</span> {formData.email}</p>
                     <p><span className="font-medium">Telefoon:</span> {formData.telefoon}</p>
-                    {formData.aantalPersonen && (
-                      <p><span className="font-medium">Aantal personen:</span> {formData.aantalPersonen}</p>
-                    )}
-                    {formData.opmerkingen && (
-                      <p><span className="font-medium">Opmerkingen:</span> {formData.opmerkingen}</p>
-                    )}
+                  </div>
+                </div>
+
+                {/* Security Notice */}
+                <div className="bg-green-50 border border-green-200 rounded-xl p-4 mb-6">
+                  <div className="flex items-start space-x-3">
+                    <CheckCircle className="text-green-600 flex-shrink-0 mt-0.5" size={20} />
+                    <div>
+                      <p className="text-sm font-medium text-green-900">Veilige Betaling</p>
+                      <p className="text-sm text-green-700">
+                        Uw betaling wordt veilig verwerkt door Mollie, een PCI DSS Level 1 gecertificeerde betalingsprovider.
+                        Wij slaan geen creditcard gegevens op.
+                      </p>
+                    </div>
                   </div>
                 </div>
 
                 <div className="flex justify-between">
                   <button
                     onClick={() => setStep(3)}
-                    className="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition-all"
+                    disabled={isSubmitting}
+                    className="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition-all disabled:opacity-50"
                   >
                     Terug
                   </button>
                   <button
                     onClick={handleSubmit}
-                    disabled={isSubmitting}
-                    className="px-8 py-3 bg-blue-900 text-white rounded-lg font-semibold hover:bg-blue-800 transition-all shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+                    disabled={isSubmitting || !selectedPaymentMethod}
+                    className="px-8 py-3 bg-blue-900 text-white rounded-lg font-semibold hover:bg-blue-800 transition-all shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed flex items-center space-x-2"
                   >
-                    {isSubmitting ? 'Boeking wordt verwerkt...' : 'Bevestig Boeking'}
+                    {isSubmitting ? (
+                      <>
+                        <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
+                        <span>Verwerken...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CreditCard size={20} />
+                        <span>Betaal €{calculatePrice()}</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </div>
