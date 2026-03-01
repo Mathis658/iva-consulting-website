@@ -232,7 +232,12 @@ const Boeken = () => {
             {/* Step 2: Details Selection */}
             {step === 2 && (
               <div className="bg-white rounded-2xl p-8 shadow-lg">
-                {bookingType === 'vergaderruimte' ? (
+                {loading ? (
+                  <div className="text-center py-12">
+                    <div className="inline-block animate-spin rounded-full h-12 w-12 border-b-2 border-blue-900"></div>
+                    <p className="mt-4 text-gray-600">Gegevens laden...</p>
+                  </div>
+                ) : bookingType === 'vergaderruimte' ? (
                   <>
                     <h2 className="text-3xl font-bold text-gray-900 mb-8">
                       Selecteer een Vergaderruimte
@@ -381,7 +386,15 @@ const Boeken = () => {
 
                 <div className="flex justify-between mt-8">
                   <button
-                    onClick={() => setStep(1)}
+                    onClick={() => {
+                      setStep(1);
+                      // Reset selections when going back
+                      setSelectedRoom(null);
+                      setSelectedPackage(null);
+                      setDate(null);
+                      setStartTime('');
+                      setEndTime('');
+                    }}
                     className="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg font-semibold hover:bg-gray-300 transition-all"
                   >
                     Terug
