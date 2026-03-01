@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Calendar as CalendarIcon, Clock, Users, Square, CheckCircle, ArrowRight } from 'lucide-react';
 import { Calendar } from '../components/ui/calendar';
-import { vergaderruimtes, tijdslots, coworkingPakketten } from '../data/mockData';
+import { tijdslots } from '../data/mockData';
 import { toast } from 'sonner';
+import { getRooms, getPackages, createBooking } from '../api/api';
 
 const Boeken = () => {
   const [bookingType, setBookingType] = useState('vergaderruimte'); // vergaderruimte or coworking
@@ -21,6 +22,34 @@ const Boeken = () => {
   });
 
   const [step, setStep] = useState(1); // 1: Type selectie, 2: Details, 3: Contactinfo, 4: Bevestiging
+  
+  // Data from API
+  const [vergaderruimtes, setVergaderruimtes] = useState([]);
+  const [coworkingPakketten, setCoworkingPakketten] = useState([]);
+  const [loading, setLoading] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Fetch rooms and packages on mount
+  useEffect(() => {
+    const fetchData = async () => {
+      setLoading(true);
+      try {
+        const [roomsData, packagesData] = await Promise.all([
+          getRooms(),
+          getPackages()
+        ]);
+        setVergaderruimtes(roomsData);
+        setCoworkingPakketten(packagesData);
+      } catch (error) {
+        console.error('Error fetching data:', error);
+        toast.error('Kon gegevens niet laden. Probeer opnieuw.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, []);
 
   const handleInputChange = (e) => {
     setFormData({
@@ -42,38 +71,56 @@ const Boeken = () => {
     return 0;
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
+    setIsSubmitting(true);
     
-    const booking = {
-      type: bookingType,
-      room: selectedRoom,
-      package: selectedPackage,
-      date: date,
-      startTime,
-      endTime,
-      contactInfo: formData,
-      totalPrice: calculatePrice()
-    };
+    try {
+      const bookingData = {
+        type: bookingType,
+        room_id: selectedRoom?.id,
+        package_id: selectedPackage?.id,
+        date: date ? date.toISOString().split('T')[0] : '',
+        start_time: startTime,
+        end_time: endTime,
+        contact: {
+          naam: formData.naam,
+          bedrijf: formData.bedrijf,
+          email: formData.email,
+          telefoon: formData.telefoon,
+          aantal_personen: formData.aantalPersonen ? parseInt(formData.aantalPersonen) : null,
+          opmerkingen: formData.opmerkingen
+        }
+      };
 
-    console.log('Boeking ingediend:', booking);
-    toast.success('Boeking succesvol ingediend! U ontvangt een bevestigingsmail.');
-    
-    // Reset form
-    setStep(1);
-    setSelectedRoom(null);
-    setSelectedPackage(null);
-    setDate(null);
-    setStartTime('');
-    setEndTime('');
-    setFormData({
-      naam: '',
-      bedrijf: '',
-      email: '',
-      telefoon: '',
-      aantalPersonen: '',
-      opmerkingen: ''
-    });
+      const response = await createBooking(bookingData);
+      console.log('Boeking succesvol:', response);
+      toast.success('Boeking succesvol! U ontvangt een bevestigingsmail.');
+      
+      // Reset form
+      setStep(1);
+      setSelectedRoom(null);
+      setSelectedPackage(null);
+      setDate(null);
+      setStartTime('');
+      setEndTime('');
+      setFormData({
+        naam: '',
+        bedrijf: '',
+        email: '',
+        telefoon: '',
+        aantalPersonen: '',
+        opmerkingen: ''
+      });
+    } catch (error) {
+      console.error('Boeking fout:', error);
+      toast.error(
+        error.response?.data?.detail || 
+        'Er is een fout opgetreden bij het maken van de boeking. Probeer opnieuw.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -553,9 +600,10 @@ const Boeken = () => {
                   </button>
                   <button
                     onClick={handleSubmit}
-                    className="px-8 py-3 bg-blue-900 text-white rounded-lg font-semibold hover:bg-blue-800 transition-all shadow-lg hover:shadow-xl"
+                    disabled={isSubmitting}
+                    className="px-8 py-3 bg-blue-900 text-white rounded-lg font-semibold hover:bg-blue-800 transition-all shadow-lg hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Bevestig Boeking
+                    {isSubmitting ? 'Boeking wordt verwerkt...' : 'Bevestig Boeking'}
                   </button>
                 </div>
               </div>
