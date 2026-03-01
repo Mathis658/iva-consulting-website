@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Query
+from fastapi import FastAPI, APIRouter, HTTPException, Query, Request
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -13,9 +13,11 @@ from models import (
     Booking, BookingCreate, BookingStatus, BookingType,
     Room, RoomCreate, Package,
     ContactSubmission, ContactSubmissionDB,
-    AvailabilityResponse, TimeSlot
+    AvailabilityResponse, TimeSlot,
+    PaymentInitiate, Payment, PaymentStatus, PaymentMethodInfo
 )
 from email_service import email_service
+from mollie_service import mollie_service
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -143,7 +145,7 @@ async def get_packages():
 # Booking endpoints
 @api_router.post("/bookings", response_model=Booking)
 async def create_booking(booking_data: BookingCreate):
-    """Create a new booking"""
+    """Create a new booking (zonder betaling - pending payment status)"""
     # Calculate total price
     total_price = 0.0
     room_name = None
@@ -177,7 +179,7 @@ async def create_booking(booking_data: BookingCreate):
         
         total_price = package["prijs"]
     
-    # Create booking
+    # Create booking with PENDING_PAYMENT status
     booking_id = str(uuid.uuid4())[:8]
     booking = Booking(
         id=booking_id,
@@ -188,19 +190,15 @@ async def create_booking(booking_data: BookingCreate):
         start_time=booking_data.start_time,
         end_time=booking_data.end_time,
         contact=booking_data.contact,
-        status=BookingStatus.CONFIRMED,
-        total_price=total_price
+        status=BookingStatus.PENDING_PAYMENT,  # Wacht op betaling
+        total_price=total_price,
+        payment_id=None
     )
     
     # Save to database
     await db.bookings.insert_one(booking.model_dump())
     
-    # Send confirmation emails
-    try:
-        email_service.send_booking_confirmation_to_client(booking, room_name)
-        email_service.send_booking_notification_to_admin(booking, room_name)
-    except Exception as e:
-        logging.error(f"Failed to send booking emails: {str(e)}")
+    logging.info(f"Boeking gecreëerd (pending payment): {booking_id}")
     
     return booking
 
@@ -294,6 +292,186 @@ async def get_contact_submissions():
     """Get all contact submissions (admin only)"""
     submissions = await db.contact_submissions.find().sort("created_at", -1).to_list(100)
     return [ContactSubmissionDB(**sub) for sub in submissions]
+
+# Payment endpoints
+@api_router.get("/payments/methods", response_model=List[PaymentMethodInfo])
+async def get_payment_methods():
+    """Get available payment methods from Mollie"""
+    if not mollie_service.enabled:
+        # Return default methods if Mollie not configured
+        return [
+            {"id": "bancontact", "description": "Bancontact", "image": ""},
+            {"id": "ideal", "description": "iDEAL", "image": ""},
+            {"id": "creditcard", "description": "Credit Card (Visa/Mastercard)", "image": ""},
+            {"id": "paypal", "description": "PayPal", "image": ""},
+        ]
+    
+    methods = mollie_service.get_available_methods()
+    return methods
+
+@api_router.post("/payments/initiate")
+async def initiate_payment(payment_data: PaymentInitiate):
+    """Initiate payment for a booking"""
+    # Get booking
+    booking = await db.bookings.find_one({"id": payment_data.booking_id})
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    
+    booking_obj = Booking(**booking)
+    
+    # Check if already paid
+    if booking_obj.status == BookingStatus.CONFIRMED:
+        raise HTTPException(status_code=400, detail="Booking already confirmed")
+    
+    # Get frontend URL
+    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000')
+    redirect_url = f"{frontend_url}/booking/{payment_data.booking_id}/confirmation"
+    webhook_url = f"{os.getenv('REACT_APP_BACKEND_URL', 'http://localhost:8001')}/api/webhooks/payment"
+    
+    try:
+        # Create payment with Mollie
+        payment_result = mollie_service.create_payment(
+            amount=booking_obj.total_price,
+            description=f"IVA Consulting - Boeking {payment_data.booking_id}",
+            booking_id=payment_data.booking_id,
+            redirect_url=redirect_url,
+            webhook_url=webhook_url,
+            customer_email=booking_obj.contact.email,
+            payment_method=payment_data.payment_method
+        )
+        
+        # Store payment in database
+        payment = Payment(
+            id=str(uuid.uuid4())[:8],
+            booking_id=payment_data.booking_id,
+            mollie_payment_id=payment_result['payment_id'],
+            amount=payment_result['amount'],
+            currency=payment_result['currency'],
+            status=PaymentStatus(payment_result['status']),
+            payment_method=payment_data.payment_method,
+            checkout_url=payment_result['checkout_url']
+        )
+        
+        await db.payments.insert_one(payment.model_dump())
+        
+        # Update booking with payment reference
+        await db.bookings.update_one(
+            {"id": payment_data.booking_id},
+            {"$set": {
+                "payment_id": payment.id,
+                "status": BookingStatus.PAYMENT_PROCESSING
+            }}
+        )
+        
+        logging.info(f"Payment initiated for booking {payment_data.booking_id}: {payment.mollie_payment_id}")
+        
+        return {
+            "payment_id": payment.id,
+            "mollie_payment_id": payment.mollie_payment_id,
+            "checkout_url": payment_result['checkout_url'],
+            "status": payment_result['status']
+        }
+        
+    except Exception as e:
+        logging.error(f"Payment initiation failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Payment initiation failed: {str(e)}")
+
+@api_router.get("/payments/{payment_id}")
+async def get_payment_status(payment_id: str):
+    """Get payment status"""
+    payment = await db.payments.find_one({"id": payment_id})
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    
+    payment_obj = Payment(**payment)
+    
+    # Get live status from Mollie if payment_id exists
+    if payment_obj.mollie_payment_id and mollie_service.enabled:
+        try:
+            mollie_payment = mollie_service.get_payment(payment_obj.mollie_payment_id)
+            # Update status in our database
+            await db.payments.update_one(
+                {"id": payment_id},
+                {"$set": {"status": mollie_payment['status']}}
+            )
+            return mollie_payment
+        except Exception as e:
+            logging.error(f"Could not fetch Mollie payment status: {str(e)}")
+    
+    return payment_obj.model_dump()
+
+@api_router.post("/webhooks/payment")
+async def payment_webhook(request: Request):
+    """Handle Mollie payment webhooks"""
+    try:
+        # Get payment ID from webhook
+        form_data = await request.form()
+        mollie_payment_id = form_data.get('id')
+        
+        if not mollie_payment_id:
+            logging.warning("Webhook received without payment ID")
+            return {"status": "ok"}
+        
+        logging.info(f"Payment webhook received for: {mollie_payment_id}")
+        
+        # Get payment from Mollie
+        mollie_payment = mollie_service.get_payment(mollie_payment_id)
+        
+        # Find payment in database
+        payment = await db.payments.find_one({"mollie_payment_id": mollie_payment_id})
+        if not payment:
+            logging.warning(f"Payment not found in database: {mollie_payment_id}")
+            return {"status": "ok"}
+        
+        # Update payment status
+        new_status = PaymentStatus(mollie_payment['status'])
+        await db.payments.update_one(
+            {"mollie_payment_id": mollie_payment_id},
+            {"$set": {
+                "status": new_status,
+                "paid_at": datetime.utcnow() if mollie_payment['is_paid'] else None
+            }}
+        )
+        
+        # Update booking status based on payment
+        booking_id = payment['booking_id']
+        booking = await db.bookings.find_one({"id": booking_id})
+        
+        if booking and mollie_payment['is_paid']:
+            # Payment succeeded - confirm booking
+            await db.bookings.update_one(
+                {"id": booking_id},
+                {"$set": {"status": BookingStatus.CONFIRMED}}
+            )
+            
+            logging.info(f"Booking confirmed after payment: {booking_id}")
+            
+            # Send confirmation emails
+            booking_obj = Booking(**booking)
+            room_name = None
+            if booking_obj.room_id:
+                room = await db.rooms.find_one({"id": booking_obj.room_id})
+                room_name = room.get('naam') if room else None
+            
+            try:
+                email_service.send_booking_confirmation_to_client(booking_obj, room_name)
+                email_service.send_booking_notification_to_admin(booking_obj, room_name)
+            except Exception as e:
+                logging.error(f"Failed to send confirmation emails: {str(e)}")
+        
+        elif booking and mollie_payment['is_failed']:
+            # Payment failed - cancel booking
+            await db.bookings.update_one(
+                {"id": booking_id},
+                {"$set": {"status": BookingStatus.CANCELLED}}
+            )
+            logging.warning(f"Booking cancelled due to payment failure: {booking_id}")
+        
+        return {"status": "ok"}
+        
+    except Exception as e:
+        logging.error(f"Webhook processing error: {str(e)}", exc_info=True)
+        return {"status": "error", "message": str(e)}
 
 # Include the router in the main app
 app.include_router(api_router)
