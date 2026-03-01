@@ -1,9 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Calendar as CalendarIcon, Clock, Users, Square, CheckCircle, ArrowRight } from 'lucide-react';
+import { Calendar as CalendarIcon, Clock, Users, Square, CheckCircle, ArrowRight, CreditCard } from 'lucide-react';
 import { Calendar } from '../components/ui/calendar';
 import { tijdslots } from '../data/mockData';
 import { toast } from 'sonner';
 import { getRooms, getPackages, createBooking } from '../api/api';
+import axios from 'axios';
+
+const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
+const API_BASE = `${BACKEND_URL}/api`;
 
 const Boeken = () => {
   const [bookingType, setBookingType] = useState('vergaderruimte'); // vergaderruimte or coworking
@@ -21,25 +25,35 @@ const Boeken = () => {
     opmerkingen: ''
   });
 
-  const [step, setStep] = useState(1); // 1: Type selectie, 2: Details, 3: Contactinfo, 4: Bevestiging
+  const [step, setStep] = useState(1); // 1: Type selectie, 2: Details, 3: Contactinfo, 4: Betaling
   
   // Data from API
   const [vergaderruimtes, setVergaderruimtes] = useState([]);
   const [coworkingPakketten, setCoworkingPakketten] = useState([]);
+  const [paymentMethods, setPaymentMethods] = useState([]);
   const [loading, setLoading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState('bancontact');
+  const [bookingId, setBookingId] = useState(null);
 
-  // Fetch rooms and packages on mount
+  // Fetch rooms, packages, and payment methods on mount
   useEffect(() => {
     const fetchData = async () => {
       setLoading(true);
       try {
-        const [roomsData, packagesData] = await Promise.all([
+        const [roomsData, packagesData, methodsData] = await Promise.all([
           getRooms(),
-          getPackages()
+          getPackages(),
+          axios.get(`${API_BASE}/payments/methods`).then(res => res.data).catch(() => [
+            { id: 'bancontact', description: 'Bancontact', image: '' },
+            { id: 'ideal', description: 'iDEAL', image: '' },
+            { id: 'creditcard', description: 'Credit Card (Visa/Mastercard)', image: '' },
+            { id: 'paypal', description: 'PayPal', image: '' },
+          ])
         ]);
         setVergaderruimtes(roomsData);
         setCoworkingPakketten(packagesData);
+        setPaymentMethods(methodsData);
       } catch (error) {
         console.error('Error fetching data:', error);
         toast.error('Kon gegevens niet laden. Probeer opnieuw.');
@@ -76,6 +90,7 @@ const Boeken = () => {
     setIsSubmitting(true);
     
     try {
+      // First create booking
       const bookingData = {
         type: bookingType,
         room_id: selectedRoom?.id,
@@ -93,30 +108,28 @@ const Boeken = () => {
         }
       };
 
-      const response = await createBooking(bookingData);
-      console.log('Boeking succesvol:', response);
-      toast.success('Boeking succesvol! U ontvangt een bevestigingsmail.');
+      const bookingResponse = await createBooking(bookingData);
+      setBookingId(bookingResponse.id);
       
-      // Reset form
-      setStep(1);
-      setSelectedRoom(null);
-      setSelectedPackage(null);
-      setDate(null);
-      setStartTime('');
-      setEndTime('');
-      setFormData({
-        naam: '',
-        bedrijf: '',
-        email: '',
-        telefoon: '',
-        aantalPersonen: '',
-        opmerkingen: ''
+      // Now initiate payment
+      const paymentResponse = await axios.post(`${API_BASE}/payments/initiate`, {
+        booking_id: bookingResponse.id,
+        payment_method: selectedPaymentMethod
       });
+      
+      // Redirect to Mollie checkout
+      if (paymentResponse.data.checkout_url) {
+        toast.success('Doorsturen naar betaling...');
+        window.location.href = paymentResponse.data.checkout_url;
+      } else {
+        toast.error('Betaling kon niet worden gestart. Probeer opnieuw.');
+      }
+      
     } catch (error) {
-      console.error('Boeking fout:', error);
+      console.error('Boeking/betaling fout:', error);
       toast.error(
         error.response?.data?.detail || 
-        'Er is een fout opgetreden bij het maken van de boeking. Probeer opnieuw.'
+        'Er is een fout opgetreden. Probeer opnieuw.'
       );
     } finally {
       setIsSubmitting(false);
