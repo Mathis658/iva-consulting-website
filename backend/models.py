@@ -10,9 +10,19 @@ class BookingType(str, Enum):
 
 class BookingStatus(str, Enum):
     PENDING = "pending"
+    PENDING_PAYMENT = "pending_payment"
+    PAYMENT_PROCESSING = "payment_processing"
     CONFIRMED = "confirmed"
     CANCELLED = "cancelled"
     COMPLETED = "completed"
+
+class PaymentStatus(str, Enum):
+    OPEN = "open"
+    PENDING = "pending"
+    PAID = "paid"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+    EXPIRED = "expired"
 
 # Room Models
 class Room(BaseModel):
@@ -70,8 +80,31 @@ class Booking(BaseModel):
     contact: ContactInfo
     status: BookingStatus = BookingStatus.PENDING
     total_price: float
+    payment_id: Optional[str] = None
     created_at: datetime = Field(default_factory=datetime.utcnow)
     updated_at: datetime = Field(default_factory=datetime.utcnow)
+
+# Payment Models
+class PaymentMethodInfo(BaseModel):
+    id: str
+    description: str
+    image: str = ""
+
+class PaymentInitiate(BaseModel):
+    booking_id: str
+    payment_method: Optional[str] = None  # bancontact, ideal, creditcard, paypal
+
+class Payment(BaseModel):
+    id: str
+    booking_id: str
+    mollie_payment_id: Optional[str] = None
+    amount: float
+    currency: str = "EUR"
+    status: PaymentStatus
+    payment_method: Optional[str] = None
+    checkout_url: Optional[str] = None
+    paid_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=datetime.utcnow)
 
 # Contact Form Models
 class ContactSubmission(BaseModel):
