@@ -1,9 +1,34 @@
-import React, { useState } from 'react';
-import { faciliteiten, vergaderruimtes, coworkingPakketten } from '../data/mockData';
+import React, { useState, useEffect } from 'react';
+import { faciliteiten } from '../data/mockData';
 import { Users, Square, CheckCircle } from 'lucide-react';
+import { getRooms, getPackages } from '../api/api';
+import { toast } from 'sonner';
 
 const Faciliteiten = () => {
   const [activeTab, setActiveTab] = useState('alles');
+  const [vergaderruimtes, setVergaderruimtes] = useState([]);
+  const [coworkingPakketten, setCoworkingPakketten] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const [roomsData, packagesData] = await Promise.all([
+          getRooms(),
+          getPackages()
+        ]);
+        setVergaderruimtes(roomsData);
+        setCoworkingPakketten(packagesData);
+      } catch (error) {
+        console.error('Error fetching data:', error);
+        toast.error('Kon gegevens niet laden.');
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchData();
+  }, []);
 
   const filterFaciliteiten = () => {
     if (activeTab === 'alles') return faciliteiten;
