@@ -9,6 +9,7 @@ import Faciliteiten from './pages/Faciliteiten';
 import Reviews from './pages/Reviews';
 import Contact from './pages/Contact';
 import Boeken from './pages/Boeken';
+import Admin from './pages/Admin';
 
 function App() {
   return (
@@ -22,6 +23,7 @@ function App() {
           <Route path="/reviews" element={<Reviews />} />
           <Route path="/contact" element={<Contact />} />
           <Route path="/boeken" element={<Boeken />} />
+          <Route path="/admin" element={<Admin />} />
         </Routes>
         <Footer />
         <Toaster position="top-right" richColors />
