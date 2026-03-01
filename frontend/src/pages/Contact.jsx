@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { MapPin, Phone, Mail, Clock, Send } from 'lucide-react';
 import { bedrijfsInfo } from '../data/mockData';
 import { toast } from 'sonner';
+import { submitContactForm } from '../api/api';
 
 const Contact = () => {
   const [formData, setFormData] = useState({
@@ -25,9 +26,9 @@ const Contact = () => {
     e.preventDefault();
     setIsSubmitting(true);
 
-    // Simuleer API call met mock data
-    setTimeout(() => {
-      console.log('Contact form submitted:', formData);
+    try {
+      const response = await submitContactForm(formData);
+      console.log('Contact form submitted:', response);
       toast.success('Bericht verzonden! We nemen zo spoedig mogelijk contact met u op.');
       
       // Reset form
@@ -38,8 +39,15 @@ const Contact = () => {
         telefoon: '',
         bericht: ''
       });
+    } catch (error) {
+      console.error('Contact form error:', error);
+      toast.error(
+        error.response?.data?.detail || 
+        'Er is een fout opgetreden. Probeer opnieuw.'
+      );
+    } finally {
       setIsSubmitting(false);
-    }, 1000);
+    }
   };
 
   return (
